@@ -3,10 +3,20 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <time.h>
-#include <uchar.h> 
+#if defined(__has_include)
+#  if __has_include(<uchar.h>)
+#    include <uchar.h>
+#  endif
+#elif defined(__STDC_UTF_16__)
+#  include <uchar.h>
+#endif
 #include <string.h>
 #include <inttypes.h>
 #include <ctype.h>
+
+// Some toolchains may not provide <uchar.h> from C11. We avoid depending on
+// the optional `char16_t` type and instead use `uint16_t` explicitly for
+// UTF-16/UCS-2 storage to improve portability across MinGW/Windows toolchains.
 
 // -------------------------------------
 // Global Typedefs
@@ -67,7 +77,7 @@ typedef struct {
     uint64_t starting_lba;
     uint64_t ending_lba;
     uint64_t attributes;
-    char16_t name[36];  // UCS-2 (UTF-16 limited to code points 0x0000 - 0xFFFF)
+    uint16_t name[36];  // UCS-2 (UTF-16 limited to code points 0x0000 - 0xFFFF)
 } __attribute__ ((packed)) Gpt_Partition_Entry;
 
 // FAT32 Volume Boot Record (VBR)
@@ -390,27 +400,32 @@ bool write_gpts(FILE *image) {
     };
 
     // Fill out primary table partition entries
-    Gpt_Partition_Entry gpt_table[NUMBER_OF_GPT_TABLE_ENTRIES] = {
-        // EFI System Paritition
-        {
-            .partition_type_guid = ESP_GUID,
-            .unique_guid = new_guid(),
-            .starting_lba = esp_lba,
-            .ending_lba = esp_lba + esp_size_lbas - 1,      // 0-based index lba size
-            .attributes = 0,
-            .name = u"EFI SYSTEM",
-        },
+    Gpt_Partition_Entry gpt_table[NUMBER_OF_GPT_TABLE_ENTRIES] = { 0 };
 
-        // Basic Data Paritition
-        {
-            .partition_type_guid = BASIC_DATA_GUID,
-            .unique_guid = new_guid(),
-            .starting_lba = data_lba,
-            .ending_lba = data_lba + data_size_lbas - 1,    // 0-based index lba size
-            .attributes = 0,
-            .name = u"BASIC DATA",
-        },
-    };
+    // EFI System Partition
+    gpt_table[0].partition_type_guid = ESP_GUID;
+    gpt_table[0].unique_guid = new_guid();
+    gpt_table[0].starting_lba = esp_lba;
+    gpt_table[0].ending_lba = esp_lba + esp_size_lbas - 1;
+    gpt_table[0].attributes = 0;
+    // Convert ASCII name to UTF-16 little-endian (UCS-2) in-place
+    {
+        const char *n = "EFI SYSTEM";
+        for (size_t i = 0; i < 36 && n[i] != '\0'; i++)
+            gpt_table[0].name[i] = (uint16_t)n[i];
+    }
+
+    // Basic Data Partition
+    gpt_table[1].partition_type_guid = BASIC_DATA_GUID;
+    gpt_table[1].unique_guid = new_guid();
+    gpt_table[1].starting_lba = data_lba;
+    gpt_table[1].ending_lba = data_lba + data_size_lbas - 1;
+    gpt_table[1].attributes = 0;
+    {
+        const char *n = "BASIC DATA";
+        for (size_t i = 0; i < 36 && n[i] != '\0'; i++)
+            gpt_table[1].name[i] = (uint16_t)n[i];
+    }
 
     // Fill out primary header CRC values
     primary_gpt.partition_table_crc32 = calculate_crc32(gpt_table, sizeof gpt_table);
